@@ -90,6 +90,8 @@ button{cursor:pointer;background:none;border:0}
 .dot{width:8px;height:8px;border-radius:99px;background:var(--sv)}
 .sec-h h2{margin:0;font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
 .sec-h .cnt{margin-left:auto;font-family:var(--fm);font-size:11px;color:var(--faint)}
+.sec-add{font-size:11.5px;font-weight:700;color:var(--sv);padding:3px 7px;border-radius:7px}
+.sec-add:hover{background:var(--surface-2)}
 
 .cards{display:flex;flex-direction:column;gap:9px}
 
@@ -139,6 +141,7 @@ button{cursor:pointer;background:none;border:0}
 .mini:hover{color:var(--text)}
 .mini.go{border-color:color-mix(in srgb,var(--sv) 45%,transparent);color:var(--sv)}
 .mini.ghost{border-color:transparent;background:none;padding:4px 6px}
+.mini.danger{color:var(--hot);border-color:color-mix(in srgb,var(--hot) 35%,transparent);background:var(--surface)}
 
 /* ---------- editor ---------- */
 .edit{display:none;padding:11px 15px 13px;border-top:1px dashed var(--line);background:var(--surface-2)}
@@ -161,6 +164,9 @@ button{cursor:pointer;background:none;border:0}
 }
 .notice b{color:var(--text)}
 .notice.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.statusline{display:flex;gap:8px 14px;flex-wrap:wrap;align-items:center}
+.statusline span{white-space:nowrap}
+.statusline b{margin-right:3px}
 .foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 .foot button{
   font-size:12px;font-weight:700;padding:7px 12px;border-radius:9px;
@@ -226,6 +232,10 @@ button{cursor:pointer;background:none;border:0}
 
   <section class="summary" id="summary" aria-live="polite"></section>
 
+  <div class="notice" id="statusNote" aria-live="polite">
+    <div class="statusline"><span><b>通知</b> 確認中</span><span><b>最終取り込み</b> まだなし</span></div>
+  </div>
+
   <div id="secs"></div>
 
   <div class="notice" id="swNote" hidden></div>
@@ -233,6 +243,7 @@ button{cursor:pointer;background:none;border:0}
   <div class="foot">
     <button id="btnPaste">使用状況を取り込む</button>
     <button id="btnRefresh">通知を今すぐ更新</button>
+    <button id="btnNotifyCheck">通知を確認</button>
     <button id="btnExport">バックアップ書き出し</button>
     <button id="btnImport">読み込み</button>
     <button id="btnReset">初期化</button>
@@ -284,10 +295,8 @@ var WD_JA={"日":0,"月":1,"火":2,"水":3,"木":4,"金":5,"土":6};
 var WD_EN={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6};
 
 function defState(){
-  var a=[],i;
-  for(i=1;i<=3;i++) a.push(mkAcc("claude","Claude "+i));
-  for(i=1;i<=3;i++) a.push(mkAcc("gpt","ChatGPT "+i));
-  return { v:1, accounts:a, theme:"auto", notify:false };
+  return { v:2, accounts:[mkAcc("claude","Claude 1"),mkAcc("gpt","ChatGPT 1")],
+           theme:"auto", notify:false, lastSync:null, lastNotify:null };
 }
 function mkAcc(svc,name){
   return { id:"a"+Math.random().toString(36).slice(2,9), svc:svc, name:name,
@@ -295,17 +304,23 @@ function mkAcc(svc,name){
 }
 
 var S;
-function load(){
-  var raw=readLS(KEY), s=null;
-  if(raw){ try{ s=JSON.parse(raw); }catch(e){ s=null; } }
-  if(!s || !s.accounts || !s.accounts.length) s=defState();
+function normalizeState(s){
+  if(!s || !Array.isArray(s.accounts)) s=defState();
   s.accounts.forEach(function(a){
     if(typeof a.winH!=="number"||!(a.winH>0)) a.winH=5;
     if(a.wDay!==null && (typeof a.wDay!=="number"||a.wDay<0||a.wDay>6)) a.wDay=null;
     if(!/^\d{2}:\d{2}$/.test(a.wTime||"")) a.wTime="09:00";
     if(!SERVICES[a.svc]) a.svc="claude";
   });
-  S=s;
+  if(typeof s.lastSync!=="number") s.lastSync=null;
+  if(typeof s.lastNotify!=="number") s.lastNotify=null;
+  s.v=2;
+  return s;
+}
+function load(){
+  var raw=readLS(KEY), s=null;
+  if(raw){ try{ s=JSON.parse(raw); }catch(e){ s=null; } }
+  S=normalizeState(s);
 }
 function save(){ writeLS(KEY, JSON.stringify(S)); }
 
@@ -384,6 +399,8 @@ if(typeof window!=="undefined" && window.__AI_WAKU_DOCK_TEST__){
     parseUsage:parseUsage,
     notifTitle:notifTitle,
     notifLines:notifLines,
+    defState:defState,
+    normalizeState:normalizeState,
     setState:function(v){ S=v; }
   };
   return;
@@ -393,23 +410,25 @@ if(typeof window!=="undefined" && window.__AI_WAKU_DOCK_TEST__){
 var elSecs=document.getElementById("secs");
 var elSum=document.getElementById("summary");
 var elNow=document.getElementById("now");
+var elStatus=document.getElementById("statusNote");
 var built=false;
 
 function build(){
   elSecs.innerHTML="";
   ["claude","gpt"].forEach(function(svc){
     var list=S.accounts.filter(function(a){return a.svc===svc;});
-    if(!list.length) return;
     var sec=document.createElement("section");
     sec.className="sec";
     sec.style.setProperty("--sv", SERVICES[svc].varc);
     var h=document.createElement("div");
     h.className="sec-h";
-    h.innerHTML='<span class="dot"></span><h2>'+SERVICES[svc].label+'</h2><span class="cnt num">'+list.length+' acct</span>';
+    h.innerHTML='<span class="dot"></span><h2>'+SERVICES[svc].label+'</h2><span class="cnt num">'+list.length+'件</span>'+
+      '<button class="sec-add" data-add-svc="'+svc+'">＋追加</button>';
     sec.appendChild(h);
     var box=document.createElement("div");
     box.className="cards";
     list.forEach(function(a){ box.appendChild(cardEl(a,svc)); });
+    if(!list.length) box.innerHTML='<div class="notice">アカウントはありません。「＋追加」で登録できます。</div>';
     sec.appendChild(box);
     elSecs.appendChild(sec);
   });
@@ -458,6 +477,7 @@ function cardEl(a,svc){
         '<div class="field"><label>時刻</label><input type="time" data-act="wTime"></div>'+
       '</div>'+
       '<p class="hint">週リセットの曜日と時刻は、公式の利用状況ページに出ている次回リセット日時から1回だけ写せば以後は自動で回る。</p>'+
+      '<div class="sheet-act"><button class="mini danger" data-act="delete">このアカウントを削除</button></div>'+
     '</div>';
   return c;
 }
@@ -467,6 +487,7 @@ function paint(){
   elNow.textContent=(new Date(now)).toTimeString().slice(0,5);
   if(!built) build();
   var rs=rows(now);
+  renderStatus(now);
 
   /* summary: 次にリセットが来る枠 */
   var soon=null;
@@ -551,6 +572,8 @@ function esc(s){ return String(s).replace(/[&<>"']/g,function(m){
 
 /* ---------------- events ---------------- */
 elSecs.addEventListener("click",function(ev){
+  var add=ev.target.closest("[data-add-svc]");
+  if(add){ addAccount(add.dataset.addSvc); return; }
   var b=ev.target.closest("[data-act]");
   if(!b || b.tagName==="INPUT" || b.tagName==="SELECT") return;
   var card=b.closest(".card"); if(!card) return;
@@ -567,7 +590,22 @@ elSecs.addEventListener("click",function(ev){
   else if(act==="start5"||act==="restart"){ a.start=Date.now(); save(); paint(); pushNotify(true); toast(a.name+" の5時間枠を開始"); }
   else if(act==="clear5"){ a.start=null; save(); paint(); pushNotify(true); }
   else if(act==="cog"){ a.open=!a.open; save(); paint(); }
+  else if(act==="delete"){
+    if(!window.confirm(a.name+" を削除します。記録した時刻と使用率も消えます。")) return;
+    S.accounts=S.accounts.filter(function(x){return x.id!==a.id;});
+    save(); build(); paint(); pushNotify(true); toast(a.name+" を削除した");
+  }
 });
+
+function addAccount(svc){
+  if(!SERVICES[svc]) return;
+  var used={};
+  S.accounts.filter(function(a){return a.svc===svc;}).forEach(function(a){used[a.name]=true;});
+  var n=1, base=SERVICES[svc].label;
+  while(used[base+" "+n]) n++;
+  var a=mkAcc(svc,base+" "+n); a.open=true;
+  S.accounts.push(a); save(); build(); paint(); toast(a.name+" を追加した");
+}
 elSecs.addEventListener("change",function(ev){
   var el=ev.target.closest("[data-act]"); if(!el) return;
   var card=el.closest(".card"); if(!card) return;
@@ -591,6 +629,26 @@ elSecs.addEventListener("input",function(ev){
 /* ---------------- notification ---------------- */
 var swReg=null, swOK=false, permOK=false;
 try{ permOK = ("Notification" in window) && Notification.permission==="granted"; }catch(e){}
+function ageText(ts,now){
+  if(!ts) return "まだなし";
+  var d=Math.max(0,now-ts);
+  if(d<60000) return "たった今";
+  if(d<3600000) return Math.floor(d/60000)+"分前";
+  if(d<86400000) return Math.floor(d/3600000)+"時間前"+(d>6*3600000?"（古い）":"");
+  return Math.floor(d/86400000)+"日前（古い）";
+}
+function renderStatus(now){
+  if(!elStatus) return;
+  var nt="準備中";
+  if(!("Notification" in window)) nt="非対応";
+  else if(Notification.permission==="denied") nt="端末設定で拒否";
+  else if(Notification.permission!=="granted") nt="許可前";
+  else if(!S.notify) nt="オフ";
+  else if(swOK) nt="オン"+(S.lastNotify?"・更新 "+ageText(S.lastNotify,now):"");
+  elStatus.className="notice"+(("Notification" in window)&&Notification.permission==="denied"?" warn":"");
+  elStatus.innerHTML='<div class="statusline"><span><b>通知</b> '+esc(nt)+'</span><span><b>最終取り込み</b> '+esc(ageText(S.lastSync,now))+'</span></div>'+
+    '<div class="hint">通知はAndroid側で消されることがあります。アプリを開くと同じ通知を復元します。</div>';
+}
 function notifLines(){
   var now=Date.now(), out=[];
   rows(now).forEach(function(r){
@@ -623,15 +681,17 @@ function pushNotify(silentIfOff){
       tag:"ai-waku-dock",
       renotify:false, silent:true, requireInteraction:true,
       icon:"./icons/icon-192.png", badge:"./icons/icon-192.png",
-      data:{url:location.href}
+      timestamp:Date.now(), data:{url:location.href}
     });
-    if(pr&&pr.catch) pr.catch(function(e){ if(!silentIfOff) toast("通知を出せなかった "+(e&&e.message||e)); });
+    if(pr&&pr.then) pr.then(function(){ S.lastNotify=Date.now(); save(); renderStatus(Date.now()); },
+      function(e){ if(!silentIfOff) toast("通知を出せなかった "+(e&&e.message||e)); });
   }catch(e){ toast("通知を出せなかった "+e.message); }
 }
 function setNotifyBtn(){
   var b=document.getElementById("btnNotify");
   b.setAttribute("aria-pressed", S.notify?"true":"false");
   b.title = S.notify?"通知を止める":"通知を出す";
+  renderStatus(Date.now());
 }
 document.getElementById("btnNotify").addEventListener("click",function(){
   if(S.notify){
@@ -650,6 +710,13 @@ document.getElementById("btnNotify").addEventListener("click",function(){
 document.getElementById("btnRefresh").addEventListener("click",function(){
   if(!S.notify){ toast("先に右上のベルを押して通知をオンにする"); return; }
   pushNotify(); toast("通知を更新した");
+});
+document.getElementById("btnNotifyCheck").addEventListener("click",function(){
+  if(!swOK||!swReg){ toast("通知の準備がまだできていない"); return; }
+  swReg.getNotifications({tag:"ai-waku-dock"}).then(function(ns){
+    renderStatus(Date.now());
+    toast(ns.length?"通知トレイに表示中":"通知が見つからない。ベルをオンにして更新してください");
+  },function(){ toast("通知状態を確認できなかった"); });
 });
 
 /* ---------------- theme ---------------- */
@@ -680,7 +747,7 @@ document.getElementById("btnImport").addEventListener("click",function(){
 });
 function load2(){ var raw=JSON.stringify(S); writeLS(KEY,raw); load(); }
 document.getElementById("btnReset").addEventListener("click",function(){
-  if(!window.confirm("6アカウントを初期状態に戻す。設定は消える。")) return;
+  if(!window.confirm("Claude 1件・ChatGPT 1件の初期状態に戻します。設定は消えます。")) return;
   S=defState(); save(); build(); paint(); toast("初期化した");
 });
 
@@ -841,6 +908,7 @@ function applyHits(){
     }
     n++;
   });
+  if(n) S.lastSync=Date.now();
   save(); paint(); pushNotify(true);
   closeSheet();
   toast(n?(n+"件を反映した"):"反映するものが選ばれていない");
@@ -881,7 +949,9 @@ setNotifyBtn();
 build();
 paint();
 setInterval(paint,15000);
-document.addEventListener("visibilitychange",function(){ if(!document.hidden){ paint(); pushNotify(true); } });
+setInterval(function(){ if(!document.hidden&&S.notify) pushNotify(true); },15*60000);
+document.addEventListener("visibilitychange",function(){ paint(); if(S.notify) pushNotify(true); });
+window.addEventListener("pagehide",function(){ if(S.notify) pushNotify(true); });
 
 /* Androidの共有シートから飛んできたテキストを取り込みシートへ流す */
 try{
@@ -896,7 +966,7 @@ if("serviceWorker" in navigator && window.isSecureContext){
   navigator.serviceWorker.register("./sw.js").then(function(r){
     swReg=r; swOK=true;
     return navigator.serviceWorker.ready;
-  }).then(function(r){ swReg=r||swReg; if(S.notify) pushNotify(true); })
+  }).then(function(r){ swReg=r||swReg; renderStatus(Date.now()); if(S.notify) pushNotify(true); })
   .catch(function(){
     note.hidden=false; note.className="notice warn";
     note.innerHTML="<b>通知はまだ使えない。</b> このページには sw.js が置かれていない。配布ZIPを GitHub Pages に置いてホーム画面に追加すると、通知トレイに常駐する。";

@@ -1,7 +1,7 @@
 /* AI枠ドック service worker */
 "use strict";
 
-var CACHE = "ai-waku-dock-v2";
+var CACHE = "ai-waku-dock-v3";
 var SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", function (ev) {

@@ -28,6 +28,20 @@ new vm.Script(appScript, { filename: "index-inline.js" }).runInContext(context);
 const api = windowObject.__AI_WAKU_DOCK_API__;
 assert.ok(api, "テストAPIを取得できること");
 
+const defaults = api.defState();
+assert.equal(defaults.v, 2, "新規状態はv2であること");
+assert.equal(defaults.accounts.length, 2, "新規状態は2アカウントであること");
+assert.deepEqual(Array.from(defaults.accounts, (a) => a.svc), ["claude", "gpt"], "ClaudeとChatGPTが1件ずつであること");
+console.log("PASS  dynamic account defaults 1 + 1");
+
+const oldAccount = { id: "old", svc: "gpt", name: "保存済み", winH: 5, start: 123, pct5: 40, wDay: 4, wTime: "09:00", wPct: 60, open: false };
+const migrated = api.normalizeState({ v: 1, accounts: [oldAccount], theme: "dark", notify: true });
+assert.equal(migrated.accounts.length, 1, "既存アカウント数を維持すること");
+assert.equal(migrated.accounts[0].name, "保存済み", "既存アカウント内容を維持すること");
+assert.equal(migrated.v, 2, "既存状態をv2へ移行すること");
+assert.equal(api.normalizeState({ v: 2, accounts: [], theme: "auto", notify: false }).accounts.length, 0, "全アカウント削除後も空状態を維持すること");
+console.log("PASS  account migration preserves existing and empty states");
+
 const MS_DAY = 86400000;
 const weeklyTimes = ["00:00", "09:00", "18:37", "23:59"];
 const weeklyStart = new Date(2026, 0, 1, 0, 0, 0, 0).getTime();
@@ -118,5 +132,18 @@ const title = api.notifTitle();
 assert.doesNotMatch(title, /あと|残り|\b(?:in)\b/i, "通知タイトルに相対時間を入れないこと");
 assert.match(title, /→\s*\d{1,2}\/\d{1,2}\s+\d{2}:\d{2}/, "通知タイトルに絶対日時を入れること");
 console.log("PASS  notification uses absolute time only");
+
+api.setState({
+  v: 2,
+  theme: "auto",
+  notify: true,
+  accounts: [
+    { id: "c1", svc: "claude", name: "Claude 1", winH: 5, start: null, pct5: null, wDay: null, wTime: "09:00", wPct: null, open: false },
+    { id: "c2", svc: "claude", name: "Claude 2", winH: 5, start: null, pct5: null, wDay: null, wTime: "09:00", wPct: null, open: false },
+    { id: "g1", svc: "gpt", name: "ChatGPT 1", winH: 5, start: null, pct5: null, wDay: null, wTime: "09:00", wPct: null, open: false },
+  ],
+});
+assert.equal(Array.from(api.notifLines()).length, 3, "通知本文は現在のアカウント数に追従すること");
+console.log("PASS  notification follows dynamic account count");
 
 console.log("ALL TESTS PASSED");
