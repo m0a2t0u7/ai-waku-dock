@@ -114,6 +114,8 @@ button{cursor:pointer;background:none;border:0}
 }
 .openbtn:hover{color:var(--text);border-color:var(--sv)}
 .openbtn svg{width:12px;height:12px}
+.delbtn{color:var(--hot);border-color:transparent;background:none;padding:4px 5px;white-space:nowrap}
+.delbtn:hover{background:color-mix(in srgb,var(--hot) 10%,transparent)}
 
 .slots{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line-soft);border-top:1px solid var(--line-soft)}
 .slot{background:var(--surface);padding:10px 12px 11px 15px;min-width:0}
@@ -445,6 +447,7 @@ function cardEl(a,svc){
       '<input class="nameinp" value="" data-act="name" aria-label="アカウント名">'+
       '<button class="openbtn" data-act="open">'+
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>開く</button>'+
+      '<button class="mini delbtn" data-act="delete" aria-label="このアカウントを削除">削除</button>'+
       '<button class="mini ghost" data-act="cog" aria-label="設定">⚙</button>'+
     '</div>'+
     '<div class="slots">'+
@@ -477,7 +480,6 @@ function cardEl(a,svc){
         '<div class="field"><label>時刻</label><input type="time" data-act="wTime"></div>'+
       '</div>'+
       '<p class="hint">週リセットの曜日と時刻は、公式の利用状況ページに出ている次回リセット日時から1回だけ写せば以後は自動で回る。</p>'+
-      '<div class="sheet-act"><button class="mini danger" data-act="delete">このアカウントを削除</button></div>'+
     '</div>';
   return c;
 }
